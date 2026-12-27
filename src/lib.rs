@@ -25,6 +25,39 @@ fn careful_write(writer: &mut dyn Write, line: &str) -> Result<(), HeadTailError
     Ok(())
 }
 
+/// Returns the line ending used by `line`, defaulting to `\n` for a final line
+/// without a terminator.
+fn line_ending(line: &str) -> &'static str {
+    if line.ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// Builds the separator line shown between head and tail output.
+///
+/// A separator is only meaningful when both sections are displayed and at least
+/// one line in between was omitted. With `-S`/`--separator`, the detailed
+/// message including the number of omitted lines replaces the plain ellipsis.
+fn omission_separator(
+    head: usize,
+    tail: usize,
+    omitted: usize,
+    detailed: bool,
+    newline: &str,
+) -> Option<String> {
+    if head == 0 || tail == 0 || omitted == 0 {
+        return None;
+    }
+
+    if detailed {
+        Some(format!("[... {} line(s) omitted ...]{}", omitted, newline))
+    } else {
+        Some(format!("...{}", newline))
+    }
+}
+
 pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
     let mut reader = opts.input_stream()?;
     let mut writer = opts.output_stream()?;
@@ -33,15 +66,24 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
     let mut tail_buffer: VecDeque<String> = VecDeque::with_capacity(opts.tail + 1);
     let mut line_num = 0;
     let mut omitted = 0;
+    // Line ending used for the separator. This tracks the most recent
+    // terminated input line so CRLF input keeps CRLF output even when the
+    // final line has no terminator (for example with a tail of one line).
+    let mut input_line_ending = "\n";
     loop {
         let mut line = String::new();
         match reader.read_line(&mut line)? {
             0 => {
-                if opts.separator && !tail_buffer.is_empty() && omitted > 0 {
-                    careful_write(
-                        &mut writer,
-                        &format!("[... {} line(s) omitted ...]\n", omitted),
-                    )?;
+                if omitted > 0 && !tail_buffer.is_empty() {
+                    if let Some(separator) = omission_separator(
+                        opts.head,
+                        opts.tail,
+                        omitted,
+                        opts.separator,
+                        input_line_ending,
+                    ) {
+                        careful_write(&mut writer, &separator)?;
+                    }
                 }
                 for tail_line in &tail_buffer {
                     careful_write(&mut writer, tail_line)?;
@@ -50,6 +92,9 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
                 break;
             }
             _ => {
+                if line.ends_with('\n') {
+                    input_line_ending = line_ending(&line);
+                }
                 if opts.head > line_num {
                     line_num += 1;
                     trace!(target: "head line", "read line: {}", line.trim_end());
@@ -187,4 +232,59 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{line_ending, omission_separator};
+
+    #[test]
+    fn ellipsis_separator_for_omitted_lines() {
+        assert_eq!(
+            omission_separator(10, 10, 5, false, "\n").as_deref(),
+            Some("...\n")
+        );
+    }
+
+    #[test]
+    fn detailed_separator_includes_omitted_count() {
+        assert_eq!(
+            omission_separator(10, 10, 5, true, "\n").as_deref(),
+            Some("[... 5 line(s) omitted ...]\n")
+        );
+    }
+
+    #[test]
+    fn no_separator_without_omitted_lines() {
+        assert_eq!(omission_separator(10, 10, 0, false, "\n"), None);
+        assert_eq!(omission_separator(10, 10, 0, true, "\n"), None);
+    }
+
+    #[test]
+    fn no_separator_when_head_or_tail_is_disabled() {
+        assert_eq!(omission_separator(0, 10, 5, false, "\n"), None);
+        assert_eq!(omission_separator(10, 0, 5, false, "\n"), None);
+        assert_eq!(omission_separator(0, 10, 5, true, "\n"), None);
+        assert_eq!(omission_separator(10, 0, 5, true, "\n"), None);
+    }
+
+    #[test]
+    fn separator_uses_requested_line_ending() {
+        assert_eq!(
+            omission_separator(2, 2, 1, false, "\r\n").as_deref(),
+            Some("...\r\n")
+        );
+        assert_eq!(
+            omission_separator(2, 2, 1, true, "\r\n").as_deref(),
+            Some("[... 1 line(s) omitted ...]\r\n")
+        );
+    }
+
+    #[test]
+    fn line_ending_detects_crlf_and_defaults_to_lf() {
+        assert_eq!(line_ending("one\r\n"), "\r\n");
+        assert_eq!(line_ending("one\n"), "\n");
+        assert_eq!(line_ending("one"), "\n");
+        assert_eq!(line_ending(""), "\n");
+    }
 }

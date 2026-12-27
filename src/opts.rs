@@ -30,7 +30,7 @@ pub struct Opts {
     #[arg(short, long)]
     pub outfile: Option<String>,
 
-    /// Show separator between head and tail
+    /// Show how many lines were omitted in the separator between head and tail
     #[arg(short = 'S', long, default_value_t = false)]
     pub separator: bool,
 }

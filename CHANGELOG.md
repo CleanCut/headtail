@@ -1,6 +1,10 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+### Added
+
+- Head and tail output is now separated by a `...` line whenever at least one line in between is omitted. The existing `-S` / `--separator` flag shows the number of omitted lines in the separator instead.
+
 ## [0.4.0] - 2025-04-23
 
 ### Improved
