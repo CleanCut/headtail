@@ -30,9 +30,29 @@ pub struct Opts {
     #[arg(short, long)]
     pub outfile: Option<String>,
 
-    /// Show how many lines were omitted in the separator between head and tail
-    #[arg(short = 'S', long, default_value_t = false)]
-    pub separator: bool,
+    /// What to print between head and tail when lines are omitted. Without a value, `-S` means
+    /// `count`.
+    #[arg(
+        short = 'S',
+        long,
+        value_enum,
+        num_args = 0..=1,
+        require_equals = true,
+        default_value_t = Separator::Ellipsis,
+        default_missing_value = "count"
+    )]
+    pub separator: Separator,
+}
+
+/// The line printed between head and tail when lines are omitted
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Separator {
+    /// No separator
+    None,
+    /// `...`
+    Ellipsis,
+    /// The number of omitted lines
+    Count,
 }
 
 impl Opts {

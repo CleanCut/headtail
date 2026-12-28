@@ -3,7 +3,7 @@
 
 ### Added
 
-- Head and tail output is now separated by a `...` line whenever at least one line in between is omitted. The existing `-S` / `--separator` flag shows the number of omitted lines in the separator instead.
+- Head and tail output is now separated by a `...` line whenever at least one line in between is omitted. `-S` / `--separator` shows the number of omitted lines instead, and `--separator=none` prints no separator.
 
 ## [0.4.0] - 2025-04-23
 

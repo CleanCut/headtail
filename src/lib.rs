@@ -12,7 +12,7 @@ use errors::HeadTailError;
 use log::trace;
 use notify::{event::EventKind, Watcher};
 
-use opts::Opts;
+use opts::{Opts, Separator};
 
 fn careful_write(writer: &mut dyn Write, line: &str) -> Result<(), HeadTailError> {
     if let Err(e) = writer.write(line.as_bytes()) {
@@ -38,23 +38,22 @@ fn line_ending(line: &str) -> &'static str {
 /// Builds the separator line shown between head and tail output.
 ///
 /// A separator is only meaningful when both sections are displayed and at least
-/// one line in between was omitted. With `-S`/`--separator`, the detailed
-/// message including the number of omitted lines replaces the plain ellipsis.
+/// one line in between was omitted.
 fn omission_separator(
     head: usize,
     tail: usize,
     omitted: usize,
-    detailed: bool,
+    separator: Separator,
     newline: &str,
 ) -> Option<String> {
     if head == 0 || tail == 0 || omitted == 0 {
         return None;
     }
 
-    if detailed {
-        Some(format!("[... {} line(s) omitted ...]{}", omitted, newline))
-    } else {
-        Some(format!("...{}", newline))
+    match separator {
+        Separator::None => None,
+        Separator::Ellipsis => Some(format!("...{newline}")),
+        Separator::Count => Some(format!("[... {omitted} line(s) omitted ...]{newline}")),
     }
 }
 

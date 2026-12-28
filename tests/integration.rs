@@ -404,12 +404,23 @@ fn no_separator_with_tail_only() {
 }
 
 #[test]
-fn separator_flag_shows_count_instead_of_ellipsis() {
-    let output = headtail_output(&["tests/files/input.txt", "-S"]);
-    let lines = output_lines(&output);
-    assert_eq!(lines.len(), 21);
-    assert_eq!(lines[10], "[... 10 line(s) omitted ...]");
-    assert!(!lines.iter().any(|line| line == "..."));
+fn separator_flag_selects_the_separator() {
+    // The filename follows a bare `-S`, which must not take it as its value.
+    for (flag, separator) in [
+        ("-S", Some("[... 10 line(s) omitted ...]")),
+        ("--separator=count", Some("[... 10 line(s) omitted ...]")),
+        ("--separator=ellipsis", Some("...")),
+        ("--separator=none", None),
+    ] {
+        let lines = output_lines(&headtail_output(&[flag, "tests/files/input.txt"]));
+        let between: Vec<&str> = lines[10..lines.len() - 10]
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(between, Vec::from_iter(separator), "{flag}");
+        assert_eq!(lines[9], "ten", "{flag}");
+        assert_eq!(lines[lines.len() - 10], "twenty-one", "{flag}");
+    }
 }
 
 #[test]

@@ -43,7 +43,7 @@ See `headtail -h` for a full list of command-line options.
 
 When lines are omitted between the head and tail, `headtail` prints a `...`
 separator line between the two sections. Pass `-S` / `--separator` to show how
-many lines were omitted instead.
+many lines were omitted instead, or `--separator=none` to print no separator.
 
 ## Development
 
