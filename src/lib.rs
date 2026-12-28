@@ -12,7 +12,7 @@ use errors::HeadTailError;
 use log::trace;
 use notify::{event::EventKind, Watcher};
 
-use opts::{Opts, Separator};
+use opts::Opts;
 
 fn careful_write(writer: &mut dyn Write, line: &str) -> Result<(), HeadTailError> {
     if let Err(e) = writer.write(line.as_bytes()) {
@@ -25,35 +25,12 @@ fn careful_write(writer: &mut dyn Write, line: &str) -> Result<(), HeadTailError
     Ok(())
 }
 
-/// Returns the line ending used by `line`, defaulting to `\n` for a final line
-/// without a terminator.
+/// Returns the line ending of `line`, or `\n` for a final line without a terminator.
 fn line_ending(line: &str) -> &'static str {
     if line.ends_with("\r\n") {
         "\r\n"
     } else {
         "\n"
-    }
-}
-
-/// Builds the separator line shown between head and tail output.
-///
-/// A separator is only meaningful when both sections are displayed and at least
-/// one line in between was omitted.
-fn omission_separator(
-    head: usize,
-    tail: usize,
-    omitted: usize,
-    separator: Separator,
-    newline: &str,
-) -> Option<String> {
-    if head == 0 || tail == 0 || omitted == 0 {
-        return None;
-    }
-
-    match separator {
-        Separator::None => None,
-        Separator::Ellipsis => Some(format!("...{newline}")),
-        Separator::Count => Some(format!("[... {omitted} line(s) omitted ...]{newline}")),
     }
 }
 
@@ -71,14 +48,11 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
         let mut line = String::new();
         match reader.read_line(&mut line)? {
             0 => {
-                if let Some(separator) = omission_separator(
-                    opts.head,
-                    opts.tail,
-                    omitted,
-                    opts.separator,
-                    head_line_ending,
-                ) {
-                    careful_write(&mut writer, &separator)?;
+                if opts.separator && opts.head > 0 && opts.tail > 0 && omitted > 0 {
+                    careful_write(
+                        &mut writer,
+                        &format!("[... {omitted} line(s) omitted ...]{head_line_ending}"),
+                    )?;
                 }
                 for tail_line in &tail_buffer {
                     careful_write(&mut writer, tail_line)?;

@@ -41,9 +41,7 @@ $ headtail somebigfile.txt -f
 
 See `headtail -h` for a full list of command-line options.
 
-When lines are omitted between the head and tail, `headtail` prints a `...`
-separator line between the two sections. Pass `-S` / `--separator` to show how
-many lines were omitted instead, or `--separator=none` to print no separator.
+When lines are omitted between the head and tail, `headtail` prints a line such as `[... 10 line(s) omitted ...]` between the two sections. Pass `--separator=false` to leave it out.
 
 ## Development
 

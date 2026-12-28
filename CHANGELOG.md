@@ -1,14 +1,11 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
-### Added
-
-- Head and tail output is now separated by a `...` line whenever at least one line in between is omitted. `-S` / `--separator` shows the number of omitted lines instead, and `--separator=none` prints no separator.
-
 ### Changed
 
-- `-S` / `--separator` no longer prints the number of omitted lines when only the tail is shown (`-H 0`).
-- In the library, `Opts::separator` is a `Separator` enum instead of a `bool`.
+- The number of lines omitted between the head and tail is now shown by default. It looks something like this: `[... 10 line(s) omitted ...]`. Pass `--separator=false` to leave it out. `-S` / `--separator` still works, but is no longer needed.
+- The number of omitted lines is no longer shown when only the tail is shown (`-H 0`).
+- The line showing the number of omitted lines now ends with the input's line ending (LF or CRLF).
 
 ## [0.4.0] - 2025-04-23
 

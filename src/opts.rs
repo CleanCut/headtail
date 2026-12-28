@@ -3,7 +3,7 @@ use std::{
     io::{BufRead, BufReader, BufWriter, Write},
 };
 
-use clap::Parser;
+use clap::{ArgAction, Parser};
 
 #[derive(Clone, Debug, clap::Parser)]
 pub struct Opts {
@@ -30,29 +30,18 @@ pub struct Opts {
     #[arg(short, long)]
     pub outfile: Option<String>,
 
-    /// What to print between head and tail when lines are omitted. Without a value, `-S` means
-    /// `count`.
+    /// Show how many lines were omitted between head and tail
     #[arg(
         short = 'S',
         long,
-        value_enum,
+        action = ArgAction::Set,
         num_args = 0..=1,
         require_equals = true,
-        default_value_t = Separator::Ellipsis,
-        default_missing_value = "count"
+        default_value_t = true,
+        default_missing_value = "true",
+        overrides_with = "separator"
     )]
-    pub separator: Separator,
-}
-
-/// The line printed between head and tail when lines are omitted
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum Separator {
-    /// No separator
-    None,
-    /// `...`
-    Ellipsis,
-    /// The number of omitted lines
-    Count,
+    pub separator: bool,
 }
 
 impl Opts {

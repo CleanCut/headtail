@@ -296,7 +296,7 @@ fn default_separator_between_head_and_tail() {
     assert_eq!(lines.len(), 21);
     assert_eq!(lines[0], "one");
     assert_eq!(lines[9], "ten");
-    assert_eq!(lines[10], "...");
+    assert_eq!(lines[10], "[... 10 line(s) omitted ...]");
     assert_eq!(lines[11], "twenty-one");
     assert_eq!(lines[20], "thirty");
     assert!(!lines.iter().any(|line| line == "eleven"));
@@ -305,7 +305,7 @@ fn default_separator_between_head_and_tail() {
 #[test]
 fn no_separator_when_nothing_is_omitted() {
     // The input has 30 lines. In each case every line is displayed exactly
-    // once, so there is no gap that could be marked with an ellipsis.
+    // once, so there is no gap for a separator to mark.
     for (head, tail) in [("10", "20"), ("15", "15"), ("20", "20"), ("30", "10")] {
         let args = ["tests/files/input.txt", "-H", head, "-T", tail];
         let lines = output_lines(&headtail_output(&args));
@@ -315,14 +315,11 @@ fn no_separator_when_nothing_is_omitted() {
             "unexpected line count for -H {head} -T {tail}"
         );
         assert!(
-            !lines.iter().any(|line| line == "..."),
+            !lines.iter().any(|line| line.starts_with("[...")),
             "separator shown for -H {head} -T {tail}"
         );
         assert_eq!(lines[0], "one");
         assert_eq!(lines[29], "thirty");
-
-        let detailed = output_lines(&headtail_output(&[&args[..], &["-S"]].concat()));
-        assert_eq!(detailed, lines, "-S changed -H {head} -T {tail}");
     }
 
     // A 20-line input with head + tail exactly covering it (10 + 10).
@@ -331,7 +328,7 @@ fn no_separator_when_nothing_is_omitted() {
     let output = headtail_with_file(file.path(), &["-H", "10", "-T", "10"]);
     let lines = output_lines(&output);
     assert_eq!(lines.len(), 20);
-    assert!(!lines.iter().any(|line| line == "..."));
+    assert!(!lines.iter().any(|line| line.starts_with("[...")));
     assert_eq!(lines[9], "line 10");
     assert_eq!(lines[10], "line 11");
 }
@@ -343,7 +340,7 @@ fn separator_when_exactly_one_line_is_omitted() {
     let lines = output_lines(&output);
     assert_eq!(lines.len(), 30);
     assert_eq!(lines[9], "ten");
-    assert_eq!(lines[10], "...");
+    assert_eq!(lines[10], "[... 1 line(s) omitted ...]");
     assert_eq!(lines[11], "twelve");
     assert_eq!(lines[29], "thirty");
     assert!(!lines.iter().any(|line| line == "eleven"));
@@ -351,75 +348,47 @@ fn separator_when_exactly_one_line_is_omitted() {
 
 #[test]
 fn no_separator_for_empty_input() {
-    for args in [vec![], vec!["-S"]] {
-        let output = headtail_with_stdin(&args, b"");
-        assert!(output.status.success());
-        assert!(output.stdout.is_empty(), "unexpected output for {args:?}");
+    let output = headtail_with_stdin(&[], b"");
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty(), "unexpected output for stdin");
 
-        let file = temp_file_with("");
-        let output = headtail_with_file(file.path(), &args);
-        assert!(output.status.success());
-        assert!(output.stdout.is_empty(), "unexpected output for {args:?}");
-    }
+    let file = temp_file_with("");
+    let output = headtail_with_file(file.path(), &[]);
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty(), "unexpected output for a file");
 }
 
 #[test]
-fn no_separator_with_head_only() {
-    for args in [
-        vec!["tests/files/input.txt", "-T", "0"],
-        vec!["tests/files/input.txt", "-T", "0", "-S"],
+fn no_separator_with_only_head_or_tail() {
+    for (head, tail, first, last) in [
+        ("5", "0", "one", "five"),
+        ("0", "5", "twenty-six", "thirty"),
     ] {
-        let output = headtail_output(&args);
+        let output = headtail_output(&["tests/files/input.txt", "-H", head, "-T", tail]);
         let lines = output_lines(&output);
-        assert_eq!(lines.len(), 10, "unexpected line count for {args:?}");
-        assert!(
-            !lines
-                .iter()
-                .any(|line| line == "..." || line.starts_with("[...")),
-            "separator shown for {args:?}"
-        );
-        assert_eq!(lines[0], "one");
-        assert_eq!(lines[9], "ten");
+        assert_eq!(lines.len(), 5, "unexpected lines for -H {head} -T {tail}");
+        assert_eq!(lines[0], first);
+        assert_eq!(lines[4], last);
     }
 }
 
 #[test]
-fn no_separator_with_tail_only() {
-    for args in [
-        vec!["tests/files/input.txt", "-H", "0", "-T", "5"],
-        vec!["tests/files/input.txt", "-H", "0", "-T", "5", "-S"],
-    ] {
-        let output = headtail_output(&args);
-        let lines = output_lines(&output);
-        assert_eq!(lines.len(), 5, "unexpected line count for {args:?}");
-        assert!(
-            !lines
-                .iter()
-                .any(|line| line == "..." || line.starts_with("[...")),
-            "separator shown for {args:?}"
-        );
-        assert_eq!(lines[0], "twenty-six");
-        assert_eq!(lines[4], "thirty");
-    }
-}
-
-#[test]
-fn separator_flag_selects_the_separator() {
+fn separator_flag_turns_the_separator_on_or_off() {
     // The filename follows a bare `-S`, which must not take it as its value.
-    for (flag, separator) in [
-        ("-S", Some("[... 10 line(s) omitted ...]")),
-        ("--separator=count", Some("[... 10 line(s) omitted ...]")),
-        ("--separator=ellipsis", Some("...")),
-        ("--separator=none", None),
+    let omitted: &[&str] = &["[... 10 line(s) omitted ...]"];
+    for (flags, separator) in [
+        (&["-S"][..], omitted),
+        (&["--separator=true"], omitted),
+        (&["--separator=false"], &[]),
+        // The last one wins, so a flag can override one from a shell alias.
+        (&["--separator=false", "-S"], omitted),
     ] {
-        let lines = output_lines(&headtail_output(&[flag, "tests/files/input.txt"]));
-        let between: Vec<&str> = lines[10..lines.len() - 10]
-            .iter()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(between, Vec::from_iter(separator), "{flag}");
-        assert_eq!(lines[9], "ten", "{flag}");
-        assert_eq!(lines[lines.len() - 10], "twenty-one", "{flag}");
+        let lines = output_lines(&headtail_output(
+            &[flags, &["tests/files/input.txt"]].concat(),
+        ));
+        assert_eq!(&lines[10..lines.len() - 10], separator, "{flags:?}");
+        assert_eq!(lines[9], "ten", "{flags:?}");
+        assert_eq!(lines[lines.len() - 10], "twenty-one", "{flags:?}");
     }
 }
 
@@ -429,35 +398,20 @@ fn separator_matches_input_line_endings() {
         (
             "LF",
             "one\ntwo\nthree\nfour\nfive\nsix\n",
-            "one\ntwo\n...\nfive\nsix\n",
             "one\ntwo\n[... 2 line(s) omitted ...]\nfive\nsix\n",
         ),
         (
             "CRLF",
             "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\n",
-            "one\r\ntwo\r\n...\r\nfive\r\nsix\r\n",
             "one\r\ntwo\r\n[... 2 line(s) omitted ...]\r\nfive\r\nsix\r\n",
         ),
     ];
 
-    for (name, input, expected, expected_detailed) in cases {
+    for (name, input, expected) in cases {
         let file = temp_file_with(input);
-
         let output = headtail_with_file(file.path(), &["-H", "2", "-T", "2"]);
         assert!(output.status.success(), "{name}: headtail failed");
-        assert_eq!(
-            output.stdout,
-            expected.as_bytes(),
-            "{name}: default separator"
-        );
-
-        let output = headtail_with_file(file.path(), &["-H", "2", "-T", "2", "-S"]);
-        assert!(output.status.success(), "{name}: headtail failed");
-        assert_eq!(
-            output.stdout,
-            expected_detailed.as_bytes(),
-            "{name}: detailed separator"
-        );
+        assert_eq!(output.stdout, expected.as_bytes(), "{name}");
     }
 }
 
@@ -468,25 +422,25 @@ fn separator_preserves_missing_final_newline() {
             "LF, tail 2",
             "one\ntwo\nthree\nfour\nfive\nsix",
             "2",
-            "one\ntwo\n...\nfive\nsix",
+            "one\ntwo\n[... 2 line(s) omitted ...]\nfive\nsix",
         ),
         (
             "LF, tail 1",
             "one\ntwo\nthree\nfour\nfive\nsix",
             "1",
-            "one\ntwo\n...\nsix",
+            "one\ntwo\n[... 3 line(s) omitted ...]\nsix",
         ),
         (
             "CRLF, tail 2",
             "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix",
             "2",
-            "one\r\ntwo\r\n...\r\nfive\r\nsix",
+            "one\r\ntwo\r\n[... 2 line(s) omitted ...]\r\nfive\r\nsix",
         ),
         (
             "CRLF, tail 1",
             "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix",
             "1",
-            "one\r\ntwo\r\n...\r\nsix",
+            "one\r\ntwo\r\n[... 3 line(s) omitted ...]\r\nsix",
         ),
     ];
 
@@ -502,14 +456,20 @@ fn separator_preserves_missing_final_newline() {
 fn separator_works_with_stdin_and_piped_stdout() {
     let output = headtail_with_stdin(&["-H", "2", "-T", "2"], b"one\ntwo\nthree\nfour\nfive\n");
     let lines = output_lines(&output);
-    assert_eq!(lines, vec!["one", "two", "...", "four", "five"]);
+    assert_eq!(
+        lines,
+        vec!["one", "two", "[... 1 line(s) omitted ...]", "four", "five"]
+    );
 
     let output = headtail_with_stdin(
         &["-H", "2", "-T", "2"],
         b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n",
     );
     let stdout = String::from_utf8(output.stdout).expect("stdout should be UTF-8");
-    assert_eq!(stdout, "one\r\ntwo\r\n...\r\nfour\r\nfive\r\n");
+    assert_eq!(
+        stdout,
+        "one\r\ntwo\r\n[... 1 line(s) omitted ...]\r\nfour\r\nfive\r\n"
+    );
 }
 
 #[test]
@@ -527,6 +487,6 @@ fn separator_is_written_to_outfile() {
     let lines: Vec<&str> = contents.lines().collect();
     assert_eq!(lines.len(), 21);
     assert_eq!(lines[0], "one");
-    assert_eq!(lines[10], "...");
+    assert_eq!(lines[10], "[... 10 line(s) omitted ...]");
     assert_eq!(lines[20], "thirty");
 }
