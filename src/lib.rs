@@ -72,16 +72,14 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
         let mut line = String::new();
         match reader.read_line(&mut line)? {
             0 => {
-                if omitted > 0 && !tail_buffer.is_empty() {
-                    if let Some(separator) = omission_separator(
-                        opts.head,
-                        opts.tail,
-                        omitted,
-                        opts.separator,
-                        head_line_ending,
-                    ) {
-                        careful_write(&mut writer, &separator)?;
-                    }
+                if let Some(separator) = omission_separator(
+                    opts.head,
+                    opts.tail,
+                    omitted,
+                    opts.separator,
+                    head_line_ending,
+                ) {
+                    careful_write(&mut writer, &separator)?;
                 }
                 for tail_line in &tail_buffer {
                     careful_write(&mut writer, tail_line)?;
