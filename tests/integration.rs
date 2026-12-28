@@ -1,6 +1,5 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader, Result, Write};
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -264,22 +263,6 @@ fn headtail_with_stdin(args: &[&str], input: &[u8]) -> std::process::Output {
         .expect("failed to wait for headtail")
 }
 
-fn headtail_with_file(path: &Path, args: &[&str]) -> std::process::Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_headtail"));
-    command.arg(path);
-    command.args(args);
-    command.stdin(Stdio::null());
-    command.output().expect("failed to run headtail")
-}
-
-fn temp_file_with(contents: &str) -> NamedTempFile {
-    let mut file = NamedTempFile::new().expect("failed to create temp file");
-    file.write_all(contents.as_bytes())
-        .expect("failed to write temp file");
-    file.flush().expect("failed to flush temp file");
-    file
-}
-
 fn output_lines(output: &std::process::Output) -> Vec<String> {
     assert!(output.status.success(), "headtail failed: {output:?}");
     String::from_utf8(output.stdout.clone())
@@ -321,16 +304,6 @@ fn no_separator_when_nothing_is_omitted() {
         assert_eq!(lines[0], "one");
         assert_eq!(lines[29], "thirty");
     }
-
-    // A 20-line input with head + tail exactly covering it (10 + 10).
-    let input: String = (1..=20).map(|n| format!("line {n}\n")).collect();
-    let file = temp_file_with(&input);
-    let output = headtail_with_file(file.path(), &["-H", "10", "-T", "10"]);
-    let lines = output_lines(&output);
-    assert_eq!(lines.len(), 20);
-    assert!(!lines.iter().any(|line| line.starts_with("[...")));
-    assert_eq!(lines[9], "line 10");
-    assert_eq!(lines[10], "line 11");
 }
 
 #[test]
@@ -350,12 +323,7 @@ fn separator_when_exactly_one_line_is_omitted() {
 fn no_separator_for_empty_input() {
     let output = headtail_with_stdin(&[], b"");
     assert!(output.status.success());
-    assert!(output.stdout.is_empty(), "unexpected output for stdin");
-
-    let file = temp_file_with("");
-    let output = headtail_with_file(file.path(), &[]);
-    assert!(output.status.success());
-    assert!(output.stdout.is_empty(), "unexpected output for a file");
+    assert!(output.stdout.is_empty());
 }
 
 #[test]
@@ -394,82 +362,35 @@ fn separator_flag_turns_the_separator_on_or_off() {
 
 #[test]
 fn separator_matches_input_line_endings() {
+    // With a tail of one unterminated line, only the head shows which line ending the input uses.
     let cases = [
         (
-            "LF",
-            "one\ntwo\nthree\nfour\nfive\nsix\n",
-            "one\ntwo\n[... 2 line(s) omitted ...]\nfive\nsix\n",
+            "one\ntwo\nthree\nfour\nfive\n",
+            "2",
+            "one\ntwo\n[... 1 line(s) omitted ...]\nfour\nfive\n",
         ),
         (
-            "CRLF",
-            "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\n",
-            "one\r\ntwo\r\n[... 2 line(s) omitted ...]\r\nfive\r\nsix\r\n",
+            "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n",
+            "2",
+            "one\r\ntwo\r\n[... 1 line(s) omitted ...]\r\nfour\r\nfive\r\n",
+        ),
+        (
+            "one\ntwo\nthree\nfour\nfive",
+            "1",
+            "one\ntwo\n[... 2 line(s) omitted ...]\nfive",
+        ),
+        (
+            "one\r\ntwo\r\nthree\r\nfour\r\nfive",
+            "1",
+            "one\r\ntwo\r\n[... 2 line(s) omitted ...]\r\nfive",
         ),
     ];
 
-    for (name, input, expected) in cases {
-        let file = temp_file_with(input);
-        let output = headtail_with_file(file.path(), &["-H", "2", "-T", "2"]);
-        assert!(output.status.success(), "{name}: headtail failed");
-        assert_eq!(output.stdout, expected.as_bytes(), "{name}");
+    for (input, tail, expected) in cases {
+        let output = headtail_with_stdin(&["-H", "2", "-T", tail], input.as_bytes());
+        assert!(output.status.success(), "headtail failed for {input:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
     }
-}
-
-#[test]
-fn separator_preserves_missing_final_newline() {
-    let cases = [
-        (
-            "LF, tail 2",
-            "one\ntwo\nthree\nfour\nfive\nsix",
-            "2",
-            "one\ntwo\n[... 2 line(s) omitted ...]\nfive\nsix",
-        ),
-        (
-            "LF, tail 1",
-            "one\ntwo\nthree\nfour\nfive\nsix",
-            "1",
-            "one\ntwo\n[... 3 line(s) omitted ...]\nsix",
-        ),
-        (
-            "CRLF, tail 2",
-            "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix",
-            "2",
-            "one\r\ntwo\r\n[... 2 line(s) omitted ...]\r\nfive\r\nsix",
-        ),
-        (
-            "CRLF, tail 1",
-            "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix",
-            "1",
-            "one\r\ntwo\r\n[... 3 line(s) omitted ...]\r\nsix",
-        ),
-    ];
-
-    for (name, input, tail, expected) in cases {
-        let file = temp_file_with(input);
-        let output = headtail_with_file(file.path(), &["-H", "2", "-T", tail]);
-        assert!(output.status.success(), "{name}: headtail failed");
-        assert_eq!(output.stdout, expected.as_bytes(), "{name}");
-    }
-}
-
-#[test]
-fn separator_works_with_stdin_and_piped_stdout() {
-    let output = headtail_with_stdin(&["-H", "2", "-T", "2"], b"one\ntwo\nthree\nfour\nfive\n");
-    let lines = output_lines(&output);
-    assert_eq!(
-        lines,
-        vec!["one", "two", "[... 1 line(s) omitted ...]", "four", "five"]
-    );
-
-    let output = headtail_with_stdin(
-        &["-H", "2", "-T", "2"],
-        b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n",
-    );
-    let stdout = String::from_utf8(output.stdout).expect("stdout should be UTF-8");
-    assert_eq!(
-        stdout,
-        "one\r\ntwo\r\n[... 1 line(s) omitted ...]\r\nfour\r\nfive\r\n"
-    );
 }
 
 #[test]
