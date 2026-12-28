@@ -66,10 +66,8 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
     let mut tail_buffer: VecDeque<String> = VecDeque::with_capacity(opts.tail + 1);
     let mut line_num = 0;
     let mut omitted = 0;
-    // Line ending used for the separator. This tracks the most recent
-    // terminated input line so CRLF input keeps CRLF output even when the
-    // final line has no terminator (for example with a tail of one line).
-    let mut input_line_ending = "\n";
+    // Line ending of the last head line, which the separator reuses.
+    let mut head_line_ending = "\n";
     loop {
         let mut line = String::new();
         match reader.read_line(&mut line)? {
@@ -80,7 +78,7 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
                         opts.tail,
                         omitted,
                         opts.separator,
-                        input_line_ending,
+                        head_line_ending,
                     ) {
                         careful_write(&mut writer, &separator)?;
                     }
@@ -92,11 +90,9 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
                 break;
             }
             _ => {
-                if line.ends_with('\n') {
-                    input_line_ending = line_ending(&line);
-                }
                 if opts.head > line_num {
                     line_num += 1;
+                    head_line_ending = line_ending(&line);
                     trace!(target: "head line", "read line: {}", line.trim_end());
                     careful_write(&mut writer, &line)?;
                     let _ = writer.flush();
