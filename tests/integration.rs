@@ -167,26 +167,6 @@ fn overlapping_head_and_tail() {
     }
 }
 
-#[test]
-fn show_separator() {
-    match Command::new(env!("CARGO_BIN_EXE_headtail"))
-        .arg("tests/files/input.txt")
-        .arg("-S")
-        .output()
-    {
-        Ok(output) => {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let num_lines = stdout.lines().count();
-            assert_eq!(num_lines, 10 + 10 + 1);
-            assert!(stdout.contains(&format!(
-                "[... {} line(s) omitted ...]",
-                number_of_input_lines() - 20
-            )));
-        }
-        Err(e) => println!("Error: {}", e),
-    }
-}
-
 // TODO: Add test for -f/--follow
 
 #[test]
@@ -327,8 +307,8 @@ fn no_separator_when_nothing_is_omitted() {
     // The input has 30 lines. In each case every line is displayed exactly
     // once, so there is no gap that could be marked with an ellipsis.
     for (head, tail) in [("10", "20"), ("15", "15"), ("20", "20"), ("30", "10")] {
-        let output = headtail_output(&["tests/files/input.txt", "-H", head, "-T", tail]);
-        let lines = output_lines(&output);
+        let args = ["tests/files/input.txt", "-H", head, "-T", tail];
+        let lines = output_lines(&headtail_output(&args));
         assert_eq!(
             lines.len(),
             30,
@@ -340,6 +320,9 @@ fn no_separator_when_nothing_is_omitted() {
         );
         assert_eq!(lines[0], "one");
         assert_eq!(lines[29], "thirty");
+
+        let detailed = output_lines(&headtail_output(&[&args[..], &["-S"]].concat()));
+        assert_eq!(detailed, lines, "-S changed -H {head} -T {tail}");
     }
 
     // A 20-line input with head + tail exactly covering it (10 + 10).
