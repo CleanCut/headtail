@@ -30,7 +30,7 @@ pub struct Opts {
     #[arg(short, long)]
     pub outfile: Option<String>,
 
-    /// Show how many lines were omitted between head and tail
+    /// Show how many lines were omitted
     #[arg(
         short = 'S',
         long,

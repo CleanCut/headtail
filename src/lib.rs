@@ -42,16 +42,16 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
     let mut tail_buffer: VecDeque<String> = VecDeque::with_capacity(opts.tail + 1);
     let mut line_num = 0;
     let mut omitted = 0;
-    // Line ending of the last head line, which the separator reuses.
-    let mut head_line_ending = "\n";
+    // Line ending of the first input line, which the separator reuses.
+    let mut newline = "";
     loop {
         let mut line = String::new();
         match reader.read_line(&mut line)? {
             0 => {
-                if opts.separator && opts.head > 0 && opts.tail > 0 && omitted > 0 {
+                if opts.separator && omitted > 0 {
                     careful_write(
                         &mut writer,
-                        &format!("[... {omitted} line(s) omitted ...]{head_line_ending}"),
+                        &format!("[... {omitted} line(s) omitted ...]{newline}"),
                     )?;
                 }
                 for tail_line in &tail_buffer {
@@ -61,9 +61,11 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
                 break;
             }
             _ => {
+                if newline.is_empty() {
+                    newline = line_ending(&line);
+                }
                 if opts.head > line_num {
                     line_num += 1;
-                    head_line_ending = line_ending(&line);
                     trace!(target: "head line", "read line: {}", line.trim_end());
                     careful_write(&mut writer, &line)?;
                     let _ = writer.flush();

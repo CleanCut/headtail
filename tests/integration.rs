@@ -307,19 +307,6 @@ fn no_separator_when_nothing_is_omitted() {
 }
 
 #[test]
-fn separator_when_exactly_one_line_is_omitted() {
-    // 30 lines = 10 head lines + 1 omitted line ("eleven") + 19 tail lines.
-    let output = headtail_output(&["tests/files/input.txt", "-H", "10", "-T", "19"]);
-    let lines = output_lines(&output);
-    assert_eq!(lines.len(), 30);
-    assert_eq!(lines[9], "ten");
-    assert_eq!(lines[10], "[... 1 line(s) omitted ...]");
-    assert_eq!(lines[11], "twelve");
-    assert_eq!(lines[29], "thirty");
-    assert!(!lines.iter().any(|line| line == "eleven"));
-}
-
-#[test]
 fn no_separator_for_empty_input() {
     let output = headtail_with_stdin(&[], b"");
     assert!(output.status.success());
@@ -327,16 +314,22 @@ fn no_separator_for_empty_input() {
 }
 
 #[test]
-fn no_separator_with_only_head_or_tail() {
-    for (head, tail, first, last) in [
-        ("5", "0", "one", "five"),
-        ("0", "5", "twenty-six", "thirty"),
+fn separator_marks_lines_omitted_from_only_head_or_tail() {
+    for (head, tail, expected) in [
+        (
+            "2",
+            "0",
+            &["one", "two", "[... 28 line(s) omitted ...]"][..],
+        ),
+        (
+            "0",
+            "2",
+            &["[... 28 line(s) omitted ...]", "twenty-nine", "thirty"],
+        ),
+        ("0", "0", &["[... 30 line(s) omitted ...]"]),
     ] {
         let output = headtail_output(&["tests/files/input.txt", "-H", head, "-T", tail]);
-        let lines = output_lines(&output);
-        assert_eq!(lines.len(), 5, "unexpected lines for -H {head} -T {tail}");
-        assert_eq!(lines[0], first);
-        assert_eq!(lines[4], last);
+        assert_eq!(output_lines(&output), expected, "-H {head} -T {tail}");
     }
 }
 
@@ -362,32 +355,42 @@ fn separator_flag_turns_the_separator_on_or_off() {
 
 #[test]
 fn separator_matches_input_line_endings() {
-    // With a tail of one unterminated line, only the head shows which line ending the input uses.
+    // The last line of some inputs is unterminated, so it doesn't show which line ending they use.
     let cases = [
         (
             "one\ntwo\nthree\nfour\nfive\n",
-            "2",
+            ["-H2", "-T2"],
             "one\ntwo\n[... 1 line(s) omitted ...]\nfour\nfive\n",
         ),
         (
             "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n",
-            "2",
+            ["-H2", "-T2"],
             "one\r\ntwo\r\n[... 1 line(s) omitted ...]\r\nfour\r\nfive\r\n",
         ),
         (
             "one\ntwo\nthree\nfour\nfive",
-            "1",
+            ["-H2", "-T1"],
             "one\ntwo\n[... 2 line(s) omitted ...]\nfive",
         ),
         (
             "one\r\ntwo\r\nthree\r\nfour\r\nfive",
-            "1",
+            ["-H2", "-T1"],
             "one\r\ntwo\r\n[... 2 line(s) omitted ...]\r\nfive",
+        ),
+        (
+            "one\r\ntwo\r\nthree\r\nfour\r\nfive",
+            ["-H0", "-T1"],
+            "[... 4 line(s) omitted ...]\r\nfive",
+        ),
+        (
+            "one\r\ntwo\r\nthree\r\nfour\r\nfive",
+            ["-H2", "-T0"],
+            "one\r\ntwo\r\n[... 3 line(s) omitted ...]\r\n",
         ),
     ];
 
-    for (input, tail, expected) in cases {
-        let output = headtail_with_stdin(&["-H", "2", "-T", tail], input.as_bytes());
+    for (input, args, expected) in cases {
+        let output = headtail_with_stdin(&args, input.as_bytes());
         assert!(output.status.success(), "headtail failed for {input:?}");
         assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
     }
