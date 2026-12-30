@@ -25,6 +25,15 @@ fn careful_write(writer: &mut dyn Write, line: &str) -> Result<(), HeadTailError
     Ok(())
 }
 
+/// Returns the line ending of `line`, or `\n` for a final line without a terminator.
+fn line_ending(line: &str) -> &'static str {
+    if line.ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
 pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
     let mut reader = opts.input_stream()?;
     let mut writer = opts.output_stream()?;
@@ -33,14 +42,16 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
     let mut tail_buffer: VecDeque<String> = VecDeque::with_capacity(opts.tail + 1);
     let mut line_num = 0;
     let mut omitted = 0;
+    // Line ending of the first input line, which the separator reuses.
+    let mut newline = "";
     loop {
         let mut line = String::new();
         match reader.read_line(&mut line)? {
             0 => {
-                if opts.separator && !tail_buffer.is_empty() && omitted > 0 {
+                if opts.separator && omitted > 0 {
                     careful_write(
                         &mut writer,
-                        &format!("[... {} line(s) omitted ...]\n", omitted),
+                        &format!("[... {omitted} line(s) omitted ...]{newline}"),
                     )?;
                 }
                 for tail_line in &tail_buffer {
@@ -50,6 +61,9 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
                 break;
             }
             _ => {
+                if newline.is_empty() {
+                    newline = line_ending(&line);
+                }
                 if opts.head > line_num {
                     line_num += 1;
                     trace!(target: "head line", "read line: {}", line.trim_end());

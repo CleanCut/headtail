@@ -3,7 +3,7 @@ use std::{
     io::{BufRead, BufReader, BufWriter, Write},
 };
 
-use clap::Parser;
+use clap::{ArgAction, Parser};
 
 #[derive(Clone, Debug, clap::Parser)]
 pub struct Opts {
@@ -30,8 +30,17 @@ pub struct Opts {
     #[arg(short, long)]
     pub outfile: Option<String>,
 
-    /// Show separator between head and tail
-    #[arg(short = 'S', long, default_value_t = false)]
+    /// Show how many lines were omitted
+    #[arg(
+        short = 'S',
+        long,
+        action = ArgAction::Set,
+        num_args = 0..=1,
+        require_equals = true,
+        default_value_t = true,
+        default_missing_value = "true",
+        overrides_with = "separator"
+    )]
     pub separator: bool,
 }
 

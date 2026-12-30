@@ -3,7 +3,6 @@ name = "headtail"
 version = "0.4.0"
 edition = "2021"
 description = "head and tail simultaneously"
-homepage = "https://github.com/CleanCut/headtail"
 repository = "https://github.com/CleanCut/headtail"
 readme = "README.md"
 keywords = [ "head", "tail", "trim", "stdout", "file" ]

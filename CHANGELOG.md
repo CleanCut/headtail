@@ -1,6 +1,12 @@
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+### Changed
+
+- The number of omitted lines is now shown by default, in the place they were omitted from. It looks something like this: `[... 10 line(s) omitted ...]`. Pass `--separator=false` to leave it out. `-S` / `--separator` still works, but is no longer needed.
+- The number of omitted lines is now also shown when only the head is shown (`-T 0`).
+- The line showing the number of omitted lines now ends with the input's line ending (LF or CRLF).
+
 ## [0.4.0] - 2025-04-23
 
 ### Improved
