@@ -7,6 +7,10 @@
 - The number of omitted lines is now also shown when only the head is shown (`-T 0`).
 - The line showing the number of omitted lines now ends with the input's line ending (LF or CRLF).
 
+### Fixed
+
+- `-s` / `--sleep-interval` now rejects values that are not positive, finite numbers of seconds, or that would round to a zero-length sleep, with a clear error instead of panicking when following a file. Library callers now receive an error for an invalid interval instead of a panic.
+
 ## [0.4.0] - 2025-04-23
 
 ### Improved

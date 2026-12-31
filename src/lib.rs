@@ -94,7 +94,10 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
         let (tx, rx) = crossbeam_channel::bounded::<Result<String, HeadTailError>>(1024);
 
         // If using a polling watcher, respect the `--sleep-interval` argument.
-        let sleep_interval = Duration::from_secs_f64(opts.sleep_interval);
+        let sleep_interval = match Duration::try_from_secs_f64(opts.sleep_interval) {
+            Ok(interval) if !interval.is_zero() => interval,
+            _ => return Err(HeadTailError::InvalidSleepInterval(opts.sleep_interval)),
+        };
         let config = notify::Config::default().with_poll_interval(sleep_interval);
 
         // Setup the file watcher
