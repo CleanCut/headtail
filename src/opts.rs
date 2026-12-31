@@ -65,7 +65,11 @@ impl Opts {
     pub fn output_stream(&self) -> std::io::Result<Box<dyn Write + Send>> {
         let stream: Box<dyn Write + Send> = match self.outfile {
             Some(ref filename) => {
-                let file = OpenOptions::new().write(true).create(true).open(filename)?;
+                let file = OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .open(filename)?;
                 Box::new(BufWriter::new(file))
             }
             None => Box::new(BufWriter::new(std::io::stdout())),
