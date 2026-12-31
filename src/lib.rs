@@ -202,3 +202,70 @@ pub fn headtail(opts: &Opts) -> Result<(), HeadTailError> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+
+    struct FailingWriter {
+        kind: ErrorKind,
+    }
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::new(self.kind, "simulated write failure"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn careful_write_writes_line_to_writer() {
+        let mut output = Vec::new();
+
+        careful_write(&mut output, "first line\r\nsecond line\n").unwrap();
+
+        assert_eq!(output, b"first line\r\nsecond line\n");
+    }
+
+    #[test]
+    fn careful_write_ignores_broken_pipe() {
+        let mut writer = FailingWriter {
+            kind: ErrorKind::BrokenPipe,
+        };
+
+        assert!(careful_write(&mut writer, "line\n").is_ok());
+    }
+
+    #[test]
+    fn careful_write_propagates_other_write_errors() {
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::Interrupted,
+            ErrorKind::WouldBlock,
+            ErrorKind::Other,
+        ] {
+            let mut writer = FailingWriter { kind };
+            let error = careful_write(&mut writer, "line\n").unwrap_err();
+
+            match error {
+                HeadTailError::IOError(error) => {
+                    assert_eq!(error.kind(), kind, "unexpected error kind");
+                }
+                HeadTailError::FileWatcherError(error) => {
+                    panic!("unexpected file watcher error: {error}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn line_ending_detects_crlf_and_falls_back_to_lf() {
+        for (line, expected) in [("one\n", "\n"), ("one\r\n", "\r\n"), ("one", "\n")] {
+            assert_eq!(line_ending(line), expected, "line: {line:?}");
+        }
+    }
+}
