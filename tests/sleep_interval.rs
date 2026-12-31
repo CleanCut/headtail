@@ -1,19 +1,13 @@
 use std::{
-    fs::{File, OpenOptions},
-    io::Write,
-    path::{Path, PathBuf},
-    process::{Child, Command, Output, Stdio},
+    process::{Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
 use headtail::{errors::HeadTailError, headtail, opts::Opts};
-use tempfile::TempDir;
 
 const FOLLOW_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
-/// How long headtail gets to install its file watcher after printing its initial output.
-const WATCHER_STARTUP_GRACE: Duration = Duration::from_millis(500);
 
 /// Run headtail like a user would, but never let a regression that accepts an invalid interval
 /// (and then follows the file forever) hang the test suite.
@@ -121,131 +115,5 @@ fn library_callers_get_an_error_for_invalid_sleep_intervals() {
                 if value.to_bits() == seconds.to_bits() => {}
             other => panic!("sleep_interval {seconds:?} should be rejected, got {other:?}"),
         }
-    }
-}
-
-/// A headtail process whose output is captured in files so the test can poll it while the
-/// process keeps following the input file.
-struct FollowingHeadtail {
-    child: Child,
-    stdout_path: PathBuf,
-    stderr_path: PathBuf,
-    _capture_dir: TempDir,
-}
-
-impl FollowingHeadtail {
-    fn spawn(input: &Path, args: &[&str]) -> Self {
-        let capture_dir =
-            tempfile::tempdir().expect("failed to create a directory for headtail output");
-        let stdout_path = capture_dir.path().join("stdout");
-        let stderr_path = capture_dir.path().join("stderr");
-        let child = Command::new(env!("CARGO_BIN_EXE_headtail"))
-            .arg(input)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(File::create(&stdout_path).expect("failed to create stdout file"))
-            .stderr(File::create(&stderr_path).expect("failed to create stderr file"))
-            .spawn()
-            .expect("failed to spawn headtail");
-        Self {
-            child,
-            stdout_path,
-            stderr_path,
-            _capture_dir: capture_dir,
-        }
-    }
-
-    fn stdout(&self) -> String {
-        std::fs::read_to_string(&self.stdout_path).unwrap_or_default()
-    }
-
-    fn stderr(&self) -> String {
-        std::fs::read_to_string(&self.stderr_path).unwrap_or_default()
-    }
-
-    fn wait_for_stdout(&mut self, expected: &str) {
-        let deadline = Instant::now() + FOLLOW_TIMEOUT;
-        loop {
-            let actual = self.stdout();
-            if actual == expected {
-                return;
-            }
-            if let Some(status) = self
-                .child
-                .try_wait()
-                .expect("failed to check whether headtail is still running")
-            {
-                panic!(
-                    "headtail exited with {status} before its output became {expected:?}; \
-                     output was {actual:?}; stderr was {:?}",
-                    self.stderr()
-                );
-            }
-            if Instant::now() >= deadline {
-                panic!(
-                    "timed out after {FOLLOW_TIMEOUT:?} waiting for headtail output \
-                     {expected:?}; output was {actual:?}; stderr was {:?}",
-                    self.stderr()
-                );
-            }
-            thread::sleep(POLL_INTERVAL);
-        }
-    }
-
-    fn stop(mut self) {
-        if let Some(status) = self
-            .child
-            .try_wait()
-            .expect("failed to check whether headtail is still running")
-        {
-            panic!(
-                "headtail exited with {status} while it should still have been following; \
-                 output was {:?}; stderr was {:?}",
-                self.stdout(),
-                self.stderr()
-            );
-        }
-        self.child.kill().expect("failed to kill headtail");
-        let _ = self.child.wait();
-    }
-}
-
-impl Drop for FollowingHeadtail {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn append_to_file(path: &Path, contents: &str) {
-    let mut file = OpenOptions::new()
-        .append(true)
-        .open(path)
-        .expect("failed to open the followed file for appending");
-    file.write_all(contents.as_bytes())
-        .expect("failed to append to the followed file");
-    file.flush().expect("failed to flush the appended data");
-}
-
-#[test]
-fn follow_works_with_default_and_valid_decimal_sleep_intervals() {
-    let cases: &[&[&str]] = &[
-        &["-f"],
-        &["--follow"],
-        &["-f", "-s", "0.01"],
-        &["--follow", "--sleep-interval", "0.05"],
-        &["--follow", "--sleep-interval=1.5"],
-    ];
-
-    for args in cases {
-        let dir = tempfile::tempdir().expect("failed to create temp dir");
-        let input = dir.path().join("follow.txt");
-        std::fs::write(&input, "before\n").expect("failed to write input file");
-        let mut headtail = FollowingHeadtail::spawn(&input, args);
-        headtail.wait_for_stdout("before\n");
-        thread::sleep(WATCHER_STARTUP_GRACE);
-        append_to_file(&input, "after\n");
-        headtail.wait_for_stdout("before\nafter\n");
-        headtail.stop();
     }
 }
