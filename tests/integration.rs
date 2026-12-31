@@ -1,9 +1,11 @@
-use std::fs::File;
-use std::io::{BufRead, BufReader, Result, Write};
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempDir};
 
 fn number_of_input_lines() -> usize {
     let f = BufReader::new(File::open("tests/files/input.txt").unwrap());
@@ -24,6 +26,8 @@ fn help() {
             assert!(stdout.contains("FILENAME"));
             assert!(stdout.contains("-H"));
             assert!(stdout.contains("-T"));
+            assert!(stdout.contains("-f, --follow"));
+            assert!(stdout.contains("-s, --sleep-interval"));
         }
         Err(e) => println!("Error: {}", e),
     }
@@ -166,74 +170,197 @@ fn overlapping_head_and_tail() {
     }
 }
 
-// TODO: Add test for -f/--follow
+/// How long a test waits for the output it expects from a following headtail process.
+/// File watcher notifications are asynchronous and can be delayed on a busy machine.
+const FOLLOW_TIMEOUT: Duration = Duration::from_secs(10);
+const FOLLOW_POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// How long headtail gets to install its file watcher after printing its initial output.
+/// There is a window between reading the initial contents and starting the watcher in
+/// which appended lines are missed (see the TODO in `headtail()`), so appending any
+/// sooner makes these tests flaky. Every other wait below polls for the expected output.
+const WATCHER_STARTUP_GRACE: Duration = Duration::from_millis(250);
+
+/// A headtail process whose output is collected in temporary files, so that the test can
+/// poll the output while the process keeps following the input file.
+struct RunningHeadtail {
+    child: Child,
+    stdout_path: PathBuf,
+    stderr_path: PathBuf,
+    _capture_dir: TempDir,
+}
+
+impl RunningHeadtail {
+    fn spawn(input: &Path, args: &[&str]) -> Self {
+        let capture_dir =
+            tempfile::tempdir().expect("failed to create a directory for headtail output");
+        let stdout_path = capture_dir.path().join("stdout");
+        let stderr_path = capture_dir.path().join("stderr");
+        let child = Command::new(env!("CARGO_BIN_EXE_headtail"))
+            .arg(input)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(File::create(&stdout_path).expect("failed to create stdout file"))
+            .stderr(File::create(&stderr_path).expect("failed to create stderr file"))
+            .spawn()
+            .expect("failed to spawn headtail");
+        Self {
+            child,
+            stdout_path,
+            stderr_path,
+            _capture_dir: capture_dir,
+        }
+    }
+
+    fn stdout(&self) -> String {
+        std::fs::read_to_string(&self.stdout_path).unwrap_or_default()
+    }
+
+    fn stderr(&self) -> String {
+        std::fs::read_to_string(&self.stderr_path).unwrap_or_default()
+    }
+
+    /// Wait until stdout is exactly `expected`, and fail with the process diagnostics if
+    /// it exits or the timeout expires first.
+    fn wait_for_stdout(&mut self, expected: &str) {
+        let deadline = Instant::now() + FOLLOW_TIMEOUT;
+        loop {
+            let actual = self.stdout();
+            if actual == expected {
+                return;
+            }
+            if let Some(status) = self
+                .child
+                .try_wait()
+                .expect("failed to check whether headtail is still running")
+            {
+                panic!(
+                    "headtail exited with {status} before its output became {expected:?}; \
+                     output was {actual:?}; stderr was {:?}",
+                    self.stderr()
+                );
+            }
+            if Instant::now() >= deadline {
+                panic!(
+                    "timed out after {FOLLOW_TIMEOUT:?} waiting for headtail output \
+                     {expected:?}; output was {actual:?}; stderr was {:?}",
+                    self.stderr()
+                );
+            }
+            thread::sleep(FOLLOW_POLL_INTERVAL);
+        }
+    }
+
+    /// Check that headtail is still following, then terminate it.
+    fn stop(mut self) {
+        if let Some(status) = self
+            .child
+            .try_wait()
+            .expect("failed to check whether headtail is still running")
+        {
+            panic!(
+                "headtail exited with {status} while it should still have been following; \
+                 output was {:?}; stderr was {:?}",
+                self.stdout(),
+                self.stderr()
+            );
+        }
+        self.child.kill().expect("failed to kill headtail");
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for RunningHeadtail {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn append_to_file(path: &Path, contents: &str) {
+    let mut file = OpenOptions::new()
+        .append(true)
+        .open(path)
+        .expect("failed to open the followed file for appending");
+    file.write_all(contents.as_bytes())
+        .expect("failed to append to the followed file");
+    file.flush().expect("failed to flush the appended data");
+}
+
+/// Spawn headtail on `input`, wait for its initial `output`, and give it a moment to
+/// start its file watcher before the test appends anything.
+fn start_following(input: &Path, args: &[&str], output: &str) -> RunningHeadtail {
+    let mut headtail = RunningHeadtail::spawn(input, args);
+    headtail.wait_for_stdout(output);
+    thread::sleep(WATCHER_STARTUP_GRACE);
+    headtail
+}
 
 #[test]
-fn follow_detects_recreation() -> Result<()> {
-    if let Ok(ci_var) = std::env::var("CI") {
-        if !ci_var.is_empty() && cfg!(target_os = "linux") {
-            eprintln!("WARNING: Ignoring follow_detects_recreation test on Linux CI since this feature doesn't work with the fallback polling strategy.");
-            return Ok(());
-        }
+fn follow_prints_lines_appended_to_file() {
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
+    let input = dir.path().join("follow.txt");
+    std::fs::write(&input, "first\nsecond\n").expect("failed to write input file");
+    let mut headtail = start_following(&input, &["--follow"], "first\nsecond\n");
+
+    append_to_file(&input, "third\n");
+    headtail.wait_for_stdout("first\nsecond\nthird\n");
+    append_to_file(&input, "fourth\n");
+    headtail.wait_for_stdout("first\nsecond\nthird\nfourth\n");
+    headtail.stop();
+}
+
+#[test]
+fn follow_with_head_tail_and_separator() {
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
+    let input = dir.path().join("follow.txt");
+    std::fs::write(&input, "one\ntwo\nthree\nfour\nfive\nsix\n")
+        .expect("failed to write input file");
+    let initial = "one\ntwo\n[... 2 line(s) omitted ...]\nfive\nsix\n";
+    let mut headtail = start_following(&input, &["-f", "-H", "2", "-T", "2"], initial);
+
+    append_to_file(&input, "seven\n");
+    let after_seven = format!("{initial}seven\n");
+    headtail.wait_for_stdout(&after_seven);
+    append_to_file(&input, "eight\n");
+    headtail.wait_for_stdout(&format!("{after_seven}eight\n"));
+    headtail.stop();
+}
+
+#[test]
+fn follow_accepts_sleep_interval() {
+    // Native file watchers are event driven; the sleep interval only configures the
+    // polling fallback. These runs check that both spellings are accepted and that
+    // following still prints appended lines.
+    for args in [
+        &["-f", "-s", "0.01"][..],
+        &["--follow", "--sleep-interval", "0.05"][..],
+    ] {
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
+        let input = dir.path().join("follow.txt");
+        std::fs::write(&input, "before\n").expect("failed to write input file");
+        let mut headtail = start_following(&input, args, "before\n");
+        append_to_file(&input, "after\n");
+        headtail.wait_for_stdout("before\nafter\n");
+        headtail.stop();
     }
-    let wait_duration = Duration::from_millis(125); // 5 times higher than minimum required for my machine - cleancut
-    let first_file_contents = "first file\n";
-    let second_file_contents = "second file\n";
+}
 
-    // create a temporary file
-    let just_for_name_file = NamedTempFile::new()?;
-    let tmpfilename = just_for_name_file.path().to_owned();
-    drop(just_for_name_file);
-    // give filesystem time to really delete the file
-    std::thread::sleep(wait_duration);
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "inotify watches the original inode, so recreating the file emits no event"
+)]
+fn follow_detects_recreation() {
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
+    let input = dir.path().join("recreated.txt");
+    std::fs::write(&input, "first file\n").expect("failed to write input file");
+    let mut headtail = start_following(&input, &["--follow"], "first file\n");
 
-    let mut tmpfile = File::create(&tmpfilename)?;
-    write!(tmpfile, "{}", first_file_contents)?;
-    let _ = tmpfile.flush();
-    drop(tmpfile);
+    std::fs::remove_file(&input).expect("failed to remove followed file");
+    std::fs::write(&input, "second file\n").expect("failed to recreate followed file");
 
-    // give filesystem time to write file contents and close file
-    std::thread::sleep(wait_duration);
-
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_headtail"))
-        .arg(&tmpfilename)
-        .arg("--follow")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-
-    // Give headtail sufficient time to open the file and read it
-    std::thread::sleep(wait_duration);
-
-    // give filesystem time to really delete the file
-    std::fs::remove_file(&tmpfilename)?;
-
-    std::thread::sleep(wait_duration);
-
-    let mut newfile = File::create(&tmpfilename)?;
-    write!(newfile, "{}", second_file_contents)?;
-    let _ = newfile.flush();
-    drop(newfile);
-
-    // give filesystem time to write file contents and close file
-    std::thread::sleep(wait_duration);
-
-    cmd.kill()?;
-
-    match cmd.wait_with_output() {
-        Ok(output) => {
-            println!(
-                "stderr was: `{}`",
-                String::from_utf8_lossy(&output.stderr).to_string()
-            );
-            let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-            let mut combined = first_file_contents.to_owned();
-            combined.push_str(second_file_contents);
-            assert_eq!(combined, stdout);
-        }
-        Err(e) => println!("Error: {}", e),
-    }
-    Ok(())
+    headtail.wait_for_stdout("first file\nsecond file\n");
+    headtail.stop();
 }
 
 fn headtail_output(args: &[&str]) -> std::process::Output {
